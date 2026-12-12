@@ -187,17 +187,17 @@ public final class HistoryStore {
         rows += history.measurements.map { measurement in
             ["measurement", ISTDate.string(measurement.timestamp), Self.number(measurement.megabitsPerSecond),
              String(measurement.bytesReceived), measurement.errorDescription ?? "", "", "", "", "", "", "",
-             measurement.networkContext?.summary ?? "Not recorded", "", ""]
+             measurement.networkContext?.publicSummary ?? "Not recorded", "", ""]
         }
         rows += history.incidents.map { incident in
             ["incident", "", "", "", "", incident.id.uuidString, ISTDate.string(incident.startedAt),
              incident.endedAt.map(ISTDate.string) ?? "", Self.number(incident.lowestMbps),
              Self.number(incident.thresholdMbps), incident.kind.rawValue, "",
-             incident.startNetworkContext?.summary ?? "Not recorded", incident.endNetworkContext?.summary ?? "Not recorded"]
+             incident.startNetworkContext?.publicSummary ?? "Not recorded", incident.endNetworkContext?.publicSummary ?? "Not recorded"]
         }
         rows += networkChanges.map { change in
             ["network_change", ISTDate.string(change.timestamp), "", "", "", "", "", "", "", "", "",
-             change.summary, "", ""]
+             change.publicSummary, "", ""]
         }
         let csv = rows.map { $0.map(Self.csvCell).joined(separator: ",") }.joined(separator: "\r\n") + "\r\n"
         try Data(csv.utf8).write(to: url, options: .atomic)

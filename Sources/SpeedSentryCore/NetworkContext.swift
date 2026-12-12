@@ -29,6 +29,7 @@ public struct NetworkContext: Codable, Equatable, Sendable {
             && profileName == other.profileName && thresholdMbps == other.thresholdMbps
     }
 
+    /// Safe for reports, CSV exports, and views before an administrator unlock.
     public var summary: String {
         let transport: String
         switch kind {
@@ -38,10 +39,10 @@ public struct NetworkContext: Codable, Equatable, Sendable {
         case .other: transport = "Other network"
         }
         return "\(transport) · Interface: \(interfaceName ?? "unavailable")"
-            + (rssiDBm.map { " · \($0) dBm" } ?? "")
             + " · Profile: \(profileName) · Below \(thresholdMbps) Mbps"
             + (pathAvailable ? "" : " · Path unavailable") + (metered ? " · Metered" : "")
     }
+    public var publicSummary: String { summary }
 
     public var isValid: Bool {
         thresholdMbps.isFinite && thresholdMbps > 0
@@ -62,4 +63,5 @@ public struct NetworkChange: Codable, Equatable, Identifiable, Sendable {
         previous.map { "Context changed: \($0.summary) → \(current.summary)" }
             ?? "Monitoring baseline: \(current.summary)"
     }
+    public var publicSummary: String { summary }
 }

@@ -88,7 +88,8 @@ public struct ConnectionProbe: Sendable {
             var request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
             request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
             let result = await SmallHTTPTransfer(configuration: configuration).run(request)
-            if result.succeeded { return ConnectionSample(latencyMilliseconds: result.duration * 1000, reachable: true) }
+            if result.succeeded { return ConnectionSample(latencyMilliseconds: result.duration * 1000, reachable: true,
+                                                          endpointHost: endpoint.host) }
         }
         return ConnectionSample(latencyMilliseconds: nil, reachable: false)
     }

@@ -73,6 +73,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     private var storageError: String?
     private var notificationStatus: UNAuthorizationStatus = .notDetermined
     private var notificationError: String?
+    private var signalUnlockedUntil: Date?
+    private var signalUnlockTimer: Timer?
+    private var signalUnlocked: Bool { signalUnlockedUntil.map { $0 > Date() } ?? false }
+    private var automaticUploadEnabled: Bool {
+        get { defaults.object(forKey: "automaticUploadEnabled") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "automaticUploadEnabled") }
+    }
+    private var pendingUploadAfterDownload = false
+    private var healthInterval: TimeInterval {
+        get {
+            let value = defaults.double(forKey: "healthIntervalSeconds")
+            return [60.0, 120, 300, 600, 900].contains(value) ? value : 300
+        }
+        set { defaults.set(newValue, forKey: "healthIntervalSeconds") }
+    }
     // Preview exercises the real menu without network, settings, logs, or permission prompts.
     private let preview = CommandLine.arguments.contains("--preview") || Bundle.main.bundleIdentifier?.hasSuffix(".preview") == true
 
@@ -120,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 store = try HistoryStore(directoryURL: HistoryStore.defaultDirectoryURL)
                 latest = store?.history.measurements.last
                 insights = try InsightsStore(directoryURL: HistoryStore.defaultDirectoryURL)
+                insights?.maximumAdjacentCheckGap = healthInterval * 1.5 + 30
                 lastAttempt = latest?.timestamp
             } catch {
                 storageError = error.localizedDescription
@@ -153,6 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         checkTask?.cancel()
         probe.cancel()
         connectionTask?.cancel(); uploadTask?.cancel(); connectionTimer?.invalidate(); pathMonitor.cancel()
+        signalUnlockTimer?.invalidate()
+        signalUnlockedUntil = nil
         wifiTimer?.invalidate(); wifiWarningPanel?.orderOut(nil)
         try? insights?.interrupt()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -200,22 +218,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             title = "—"
             color = .labelColor
         }
-        let displaySymbol = wifiIsWeak && !paused && !isSleeping && storageError == nil && connectionFailures < 2 ? "wifi.exclamationmark" : symbol
+        let displaySymbol = signalUnlocked && wifiIsWeak && !paused && !isSleeping && storageError == nil && connectionFailures < 2 ? "wifi.exclamationmark" : symbol
         button.image = NSImage(systemSymbolName: displaySymbol, accessibilityDescription: "SpeedSentry download speed")
         button.imagePosition = .imageLeading
-        button.contentTintColor = wifiIsWeak && !paused && !isSleeping ? .systemOrange : color
+        button.contentTintColor = signalUnlocked && wifiIsWeak && !paused && !isSleeping ? .systemOrange : color
         button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        button.title = " \(title)\(wifiIsWeak && !paused && !isSleeping ? " · Wi-Fi!" : "")"
-        button.setAccessibilityLabel("SpeedSentry: \(title)\(stale ? ", stale result" : ""), Wi-Fi: \(wifiReading.summary)")
+        button.title = " \(title)\(signalUnlocked && wifiIsWeak && !paused && !isSleeping ? " · Wi-Fi!" : "")"
+        button.setAccessibilityLabel("SpeedSentry: \(title)\(stale ? ", stale result" : "")" + (signalUnlocked ? ", Wi-Fi: \(wifiReading.summary)" : ""))
         let last = latest.map { ISTDate.string($0.timestamp) } ?? "No checks yet"
-        button.toolTip = "SpeedSentry · Download Mbps\nLast check: \(last)\nAlert below \(Self.thresholdText(effectiveThreshold)) Mbps · Every \(Int(effectiveInterval / 60)) minutes\n\(stale ? "Result is stale" : "Result is recent") · \(networkName)\nWi-Fi signal: \(wifiReading.summary)"
+        button.toolTip = "SpeedSentry · Download Mbps\nLast check: \(last)\nAlert below \(Self.thresholdText(effectiveThreshold)) Mbps · Every \(Int(effectiveInterval / 60)) minutes\n\(stale ? "Result is stale" : "Result is recent") · \(networkName)" + (signalUnlocked ? "\nWi-Fi signal: \(wifiReading.summary)" : "")
     }
 
     private func rebuildMenu() {
         menu.removeAllItems()
         label("SpeedSentry", bold: true)
-        label("Wi-Fi signal: \(wifiReading.summary)")
-        if wifiIsWeak { label("Move closer to the access point or switch Wi-Fi networks") }
+        if signalUnlocked {
+            label("Wi-Fi signal: \(wifiReading.summary)")
+            if wifiIsWeak { label("Move closer to the access point or switch Wi-Fi networks") }
+        }
         label("Network: \(networkName) · Profile: \(activeProfile?.name ?? "Default")")
         if speedTestsBlocked { label("Full tests paused on this profile or metered network") }
         if stale, latest != nil { label("Download result is stale · run Check Now to refresh") }
@@ -254,8 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             detail.autoenablesItems = false
             label("Started: \(ISTDate.string(incident.startedAt))", to: detail)
             label(incident.endedAt.map { "Recovered: \(ISTDate.string($0))" } ?? "Recovery not yet observed", to: detail)
-            label("At start: \(incident.startNetworkContext?.summary ?? "Network context not recorded")", to: detail)
-            if incident.endedAt != nil { label("At recovery: \(incident.endNetworkContext?.summary ?? "Network context not recorded")", to: detail) }
+            label("At start: \(incident.startNetworkContext?.publicSummary ?? "Network context not recorded")", to: detail)
+            if incident.endedAt != nil { label("At recovery: \(incident.endNetworkContext?.publicSummary ?? "Network context not recorded")", to: detail) }
             item.submenu = detail
             incidents.addItem(item)
         }
@@ -288,7 +308,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             intervals.addItem(item)
         }
         submenu("Fixed Schedule: \(Int(interval / 60)) Minutes", intervals)
-        action("Smart Schedule (hourly speed, minute connection)", #selector(toggleSmartSchedule), enabled: !preview, checked: smartSchedule)
+        let healthIntervals = NSMenu()
+        for minutes in [1, 2, 5, 10, 15] {
+            let item = NSMenuItem(title: "\(minutes) minute\(minutes == 1 ? "" : "s")", action: #selector(setHealthInterval(_:)), keyEquivalent: "")
+            item.target = self; item.tag = minutes; item.state = healthInterval == Double(minutes * 60) ? .on : .off; item.isEnabled = !preview
+            healthIntervals.addItem(item)
+        }
+        submenu("Connection Check: \(Int(healthInterval / 60)) Minutes", healthIntervals)
+        action("Automatic Upload with Download Checks", #selector(toggleAutomaticUpload), enabled: !preview, checked: automaticUploadEnabled)
+        action("Smart Schedule (hourly speed)", #selector(toggleSmartSchedule), enabled: !preview, checked: smartSchedule)
         let profileMenu = NSMenu()
         let defaultProfile = NSMenuItem(title: "Default (global threshold)", action: #selector(selectProfile(_:)), keyEquivalent: "")
         defaultProfile.target = self; defaultProfile.representedObject = ""; defaultProfile.state = activeProfile == nil ? .on : .off
@@ -301,14 +329,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         submenu("Network Profiles", profileMenu)
         action("Add / Edit Current Network Profile…", #selector(editProfile), enabled: !preview)
         action("Delete Active Profile", #selector(deleteProfile), enabled: !preview && activeProfile != nil)
-        action("Wi-Fi Signal Alerts", #selector(toggleWiFiAlerts), enabled: !preview, checked: wifiAlertsEnabled)
-        let wifiThresholds = NSMenu()
-        for value in [-70, -75, -80] {
-            let item = NSMenuItem(title: "\(value) dBm or lower", action: #selector(setWiFiThreshold(_:)), keyEquivalent: "")
-            item.target = self; item.tag = value; item.state = wifiThreshold == value ? .on : .off; item.isEnabled = !preview
-            wifiThresholds.addItem(item)
+        if signalUnlocked {
+            action("Lock Signal Details", #selector(lockSignalDetails))
+            action("Wi-Fi Signal Alerts", #selector(toggleWiFiAlerts), enabled: !preview, checked: wifiAlertsEnabled)
+            let wifiThresholds = NSMenu()
+            for value in [-70, -75, -80] {
+                let item = NSMenuItem(title: "\(value) dBm or lower", action: #selector(setWiFiThreshold(_:)), keyEquivalent: "")
+                item.target = self; item.tag = value; item.state = wifiThreshold == value ? .on : .off; item.isEnabled = !preview
+                wifiThresholds.addItem(item)
+            }
+            submenu("Weak Wi-Fi Alert: \(wifiThreshold) dBm", wifiThresholds)
+        } else {
+            action("Unlock Signal Details (Administrator)…", #selector(unlockSignalDetails), enabled: !preview)
         }
-        submenu("Weak Wi-Fi Alert: \(wifiThreshold) dBm", wifiThresholds)
         action("Low Data Mode", #selector(toggleLowDataMode), enabled: !preview, checked: lowDataMode)
         action("Launch at Login", #selector(toggleLogin), enabled: !preview,
                checked: !preview && SMAppService.mainApp.status == .enabled)
@@ -364,12 +397,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         timer = scheduled
     }
 
-    private func checkNow() {
+    private func checkNow(includeUpload: Bool = true) {
         refreshNetworkContext()
         guard !preview, !isSleeping, !isChecking, uploadTask == nil, !speedTestsBlocked, store != nil, insights != nil else { return }
         connectionTask?.cancel(); connectionTask = nil
         probe = SpeedProbe(lowDataMode: lowDataMode)
         isChecking = true
+        pendingUploadAfterDownload = includeUpload && automaticUploadEnabled
         lastAttempt = Date()
         if !paused { scheduleNext(from: lastAttempt!) }
         let currentGeneration = generation
@@ -420,6 +454,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         isChecking = false
         checkTask = nil
         render()
+        if pendingUploadAfterDownload && automaticUploadEnabled && !paused && !isSleeping && storageError == nil {
+            pendingUploadAfterDownload = false
+            if startUpload(showDashboardWhenFinished: false) { return }
+        }
+        pendingUploadAfterDownload = false
         if pendingAutomaticCheck {
             pendingAutomaticCheck = false
             requestAutomaticCheck()
@@ -431,6 +470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         paused.toggle()
         wakeTask?.cancel()
         if paused {
+            pendingUploadAfterDownload = false
             stopConnectionMonitoring()
             generation += 1
             pendingAutomaticCheck = false
@@ -448,6 +488,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     @objc private func willSleep() {
         isSleeping = true
+        pendingUploadAfterDownload = false
         stopConnectionMonitoring()
         generation += 1
         pendingAutomaticCheck = false
@@ -511,6 +552,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         interval = Double(sender.tag * 60)
         scheduleNext(from: lastAttempt ?? Date())
         render()
+    }
+
+    @objc private func setHealthInterval(_ sender: NSMenuItem) {
+        guard !preview else { return }
+        healthInterval = Double(sender.tag * 60)
+        insights?.maximumAdjacentCheckGap = healthInterval * 1.5 + 30
+        startConnectionMonitoring()
+        refreshDashboard()
+    }
+
+    @objc private func toggleAutomaticUpload() {
+        automaticUploadEnabled.toggle()
+        if !automaticUploadEnabled { pendingUploadAfterDownload = false }
+        rebuildMenu()
+    }
+
+    @objc private func unlockSignalDetails() {
+        guard !preview else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let allowed = await AdminSignalUnlock.request()
+            guard allowed else { return }
+            self.signalUnlockedUntil = Date().addingTimeInterval(300)
+            self.signalUnlockTimer?.invalidate()
+            let timer = Timer(timeInterval: 300, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.lockSignalDetails() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            self.signalUnlockTimer = timer
+            self.refreshDashboard(); self.render(); self.rebuildMenu()
+        }
+    }
+
+    @objc private func lockSignalDetails() {
+        signalUnlockTimer?.invalidate(); signalUnlockTimer = nil
+        signalUnlockedUntil = nil
+        clearWiFiWarning(); wifiPolicy.reset()
+        refreshDashboard(); render(); rebuildMenu()
     }
 
     @objc private func exportHistory() {
@@ -617,7 +696,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     @objc private func about() {
         let alert = NSAlert()
         alert.messageText = "SpeedSentry \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0")"
-        alert.informativeText = "Download checks use up to 72 MiB (8 MiB in Low Data Mode). Smart Schedule checks speed hourly, about 1.8 GB/day maximum payload if continuously awake; fixed ten-minute checks can use 10.9 GB/day. One-minute connection checks use small HTTPS requests; their response time includes DNS, TLS and server time, and is not ICMP ping.\n\nWi-Fi signal is read locally every 10 seconds while monitoring. Two readings at or below the selected threshold show one large warning; two readings 8 dBm above the threshold clear it. macOS may make readings unavailable. No Wi-Fi scans or automatic network switches run.\n\nUploads run only on demand and send 4 MiB of generated data to Cloudflare. Metered networks and paused profiles block full tests. Profiles can match a Wi-Fi name when macOS exposes it, otherwise select manually.\n\nDownload, upload and incident history stays local for 90 days; raw connection samples for seven days. All displayed/exported times use IST. Cloudflare and Apple receive your IP during connection tests. No tests during sleep. Brief drops can be missed. Hold Command and drag to reposition the menu bar item."
+        alert.informativeText = "Download checks use up to 72 MiB (8 MiB in Low Data Mode). An automatic 4 MiB generated upload follows each download unless disabled. Fixed ten-minute checks can use about 11.5 GB/day including uploads while continuously awake. Smart Schedule runs full checks hourly.\n\nConnection checks run every \(Int(healthInterval / 60)) minutes, configurable in the menu. They use small HTTPS requests to Cloudflare, then Apple if needed. Response time includes DNS, TLS and server time; it is not ICMP ping. Possible congestion is a symptom estimate, not a diagnosis of your ISP.\n\nSignal details and alerts require an in-app administrator unlock and are excluded from reports. The unlock lasts five minutes. macOS may make readings unavailable. No Wi-Fi scans or automatic switches run. The dashboard can show an observed Wi-Fi path return, not a verified router reboot.\n\nMetered networks and paused profiles block full tests. History stays local; raw connection samples retain seven days. Displayed and exported times use IST. Cloudflare and Apple receive your IP during checks. No tests run during sleep. Hold Command and drag to reposition the menu bar item."
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
@@ -672,8 +751,18 @@ extension AppDelegate {
             ]
         }
         dashboardModel.threshold = effectiveThreshold
-        dashboardModel.wifi = wifiReading
-        dashboardModel.wifiEpisode = wifiPolicy.activeEpisode
+        dashboardModel.wifi = signalUnlocked ? wifiReading : WiFiSignalReading(state: .unavailable)
+        dashboardModel.wifiEpisode = signalUnlocked ? wifiPolicy.activeEpisode : nil
+        dashboardModel.signalUnlocked = signalUnlocked
+        dashboardModel.healthInterval = healthInterval
+        dashboardModel.monitoringPaused = paused || isSleeping
+        dashboardModel.isCheckingDownload = isChecking
+        dashboardModel.isCheckingUpload = uploadTask != nil
+        dashboardModel.latestConnection = latestConnection
+        dashboardModel.networkName = networkName
+        dashboardModel.congestion = CongestionAssessment.evaluate(connections: dashboardModel.insights.connections,
+            downloads: dashboardModel.history.measurements, thresholdMbps: effectiveThreshold,
+            checkInterval: healthInterval)
     }
     @objc private func showDashboard() {
         refreshDashboard()
@@ -681,7 +770,10 @@ extension AppDelegate {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 730), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             window.title = "SpeedSentry · History & Reports (IST)"
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: DashboardView(model: dashboardModel, export: { [weak self] report in self?.exportReport(report) }))
+            window.contentView = NSHostingView(rootView: DashboardView(model: dashboardModel,
+                export: { [weak self] report in self?.exportReport(report) },
+                check: { [weak self] in self?.checkNow() },
+                unlockSignal: { [weak self] in self?.unlockSignalDetails() }))
             window.center(); dashboardWindow = window
         }
         NSApp.activate(ignoringOtherApps: true); dashboardWindow?.makeKeyAndOrderFront(nil)
@@ -701,10 +793,10 @@ extension AppDelegate {
         guard !preview, !paused, !isSleeping, storageError == nil, insights != nil else { return }
         startWiFiSignalMonitoring()
         runConnectionCheck()
-        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: healthInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.runConnectionCheck() }
         }
-        timer.tolerance = 5; RunLoop.main.add(timer, forMode: .common); connectionTimer = timer
+        timer.tolerance = min(5, healthInterval * 0.05); RunLoop.main.add(timer, forMode: .common); connectionTimer = timer
     }
     private func stopConnectionMonitoring(resetNetworkObservation: Bool = true) {
         stopWiFiSignalMonitoring()
@@ -726,7 +818,7 @@ extension AppDelegate {
             self?.refreshNetworkContext()
             guard let self, !Task.isCancelled, token == self.generation else { return }
             let sample = ConnectionSample(timestamp: measured.timestamp, latencyMilliseconds: measured.latencyMilliseconds,
-                reachable: measured.reachable, networkContext: context)
+                reachable: measured.reachable, networkContext: context, endpointHost: measured.endpointHost)
             self.connectionTask = nil; self.latestConnection = sample
             self.connectionFailures = sample.reachable ? 0 : self.connectionFailures + 1
             do {
@@ -768,8 +860,9 @@ extension AppDelegate {
             catch { self.notificationError = error.localizedDescription }
         }
     }
-    @objc private func testUpload() {
-        guard !preview, !isSleeping, !isChecking, uploadTask == nil, !speedTestsBlocked, store != nil, insights != nil else { return }
+    @objc private func testUpload() { _ = startUpload(showDashboardWhenFinished: true) }
+    @discardableResult private func startUpload(showDashboardWhenFinished: Bool) -> Bool {
+        guard !preview, !isSleeping, !isChecking, uploadTask == nil, !speedTestsBlocked, store != nil, insights != nil else { return false }
         connectionTask?.cancel(); connectionTask = nil
         let token = generation
         uploadTask = Task { [weak self] in
@@ -781,9 +874,11 @@ extension AppDelegate {
             self.render()
             if self.pendingAutomaticCheck { self.pendingAutomaticCheck = false; self.requestAutomaticCheck() }
             else if self.nextCheck.map({ $0 <= Date() }) ?? true { self.scheduleNext() }
-            self.showDashboard()
+            if showDashboardWhenFinished { self.showDashboard() }
         }
         render()
+        refreshDashboard()
+        return true
     }
     private func startNetworkMonitoring() {
         pathMonitor.pathUpdateHandler = { [weak self] path in
@@ -810,7 +905,7 @@ extension AppDelegate {
         expensiveNetwork = path.isExpensive || path.isConstrained
         networkName = currentSSID ?? (usingWiFi ? "Wi-Fi (SSID unavailable)" : type == .wiredEthernet ? "Ethernet" : "Other network")
         let context = NetworkContext(kind: kind, interfaceName: interfaceName, ssid: currentSSID,
-            rssiDBm: wifi?.rssiValue(), pathAvailable: path.status == .satisfied, metered: expensiveNetwork,
+            pathAvailable: path.status == .satisfied, metered: expensiveNetwork,
             profileName: activeProfile?.name ?? "Default", thresholdMbps: effectiveThreshold)
         let previous = networkContext
         networkContext = context
@@ -829,7 +924,7 @@ extension AppDelegate {
     }
     private func networkSettingsChanged() {
         refreshNetworkContext(restartOnChange: false)
-        generation += 1; pendingAutomaticCheck = false
+        generation += 1; pendingAutomaticCheck = false; pendingUploadAfterDownload = false
         checkTask?.cancel(); probe.cancel()
         stopConnectionMonitoring(resetNetworkObservation: false); latestConnection = nil
         timer?.invalidate(); nextCheck = nil
@@ -895,7 +990,7 @@ extension AppDelegate {
         wifiTimer?.invalidate(); wifiTimer = nil
         clearWiFiWarning(); wifiPolicy.reset()
         wifiReading = WiFiSignalReading(state: paused || isSleeping ? .paused : .unavailable)
-        dashboardModel.wifi = wifiReading; dashboardModel.wifiEpisode = nil
+        dashboardModel.wifi = signalUnlocked ? wifiReading : WiFiSignalReading(state: .unavailable); dashboardModel.wifiEpisode = nil
     }
     private func updateWiFiSignal() {
         guard !preview, !paused, !isSleeping else { return }
@@ -904,9 +999,11 @@ extension AppDelegate {
         wifiReading = observation.reading
         let previousEpisode = wifiPolicy.activeEpisode
         let event: WiFiSignalEvent?
-        if wifiAlertsEnabled { event = wifiPolicy.observe(wifiReading, networkID: observation.networkID) }
+        if signalUnlocked && wifiAlertsEnabled { event = wifiPolicy.observe(wifiReading, networkID: observation.networkID) }
         else { wifiPolicy.reset(); event = nil }
-        dashboardModel.wifi = wifiReading; dashboardModel.wifiEpisode = wifiPolicy.activeEpisode
+        dashboardModel.wifi = signalUnlocked ? wifiReading : WiFiSignalReading(state: .unavailable)
+        dashboardModel.wifiEpisode = signalUnlocked ? wifiPolicy.activeEpisode : nil
+        dashboardModel.signalUnlocked = signalUnlocked
         if !wifiIsWeak { wifiWarningPanel?.orderOut(nil) }
         if wifiPolicy.activeEpisode == nil, let previousEpisode {
             removeWiFiNotification(previousEpisode.id)
@@ -935,7 +1032,7 @@ extension AppDelegate {
         Task { [weak self] in
             guard let self else { return }
             await self.notificationAuthorizationTask?.value
-            guard self.wifiAlertsEnabled, self.wifiPolicy.activeEpisode?.id == episode.id, self.wifiIsWeak else { return }
+            guard self.signalUnlocked, self.wifiAlertsEnabled, self.wifiPolicy.activeEpisode?.id == episode.id, self.wifiIsWeak else { return }
             let center = UNUserNotificationCenter.current()
             let settings = await center.notificationSettings()
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional,

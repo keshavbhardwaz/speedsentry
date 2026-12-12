@@ -35,9 +35,11 @@ public struct ConnectionSample: Codable, Equatable, Sendable {
     public let latencyMilliseconds: Double?
     public let reachable: Bool
     public let networkContext: NetworkContext?
-    public init(timestamp: Date = Date(), latencyMilliseconds: Double?, reachable: Bool, networkContext: NetworkContext? = nil) {
+    public let endpointHost: String?
+    public init(timestamp: Date = Date(), latencyMilliseconds: Double?, reachable: Bool, networkContext: NetworkContext? = nil,
+                endpointHost: String? = nil) {
         self.timestamp = timestamp; self.latencyMilliseconds = latencyMilliseconds; self.reachable = reachable
-        self.networkContext = networkContext
+        self.networkContext = networkContext; self.endpointHost = endpointHost
     }
 }
 public struct ConnectionOutage: Codable, Equatable, Identifiable, Sendable {
@@ -82,6 +84,8 @@ public final class InsightsStore {
     private let now: () -> Date
     private var previousFailure: ConnectionSample?
     private var previousNetwork: NetworkContext?
+    /// Adjacent health checks may be farther apart when the interval is user-configured.
+    public var maximumAdjacentCheckGap: TimeInterval = 150
     public init(directoryURL: URL, now: @escaping () -> Date = Date.init) throws {
         self.now = now; url = directoryURL.appendingPathComponent("insights.json")
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
@@ -111,7 +115,7 @@ public final class InsightsStore {
         default: sameNetwork = false
         }
         // A gap means sleep, pause, or shutdown; consecutive failures must be adjacent observations.
-        if let previous = updated.connections.last, (!sameNetwork || sample.timestamp.timeIntervalSince(previous.timestamp) > 150),
+        if let previous = updated.connections.last, (!sameNetwork || sample.timestamp.timeIntervalSince(previous.timestamp) > maximumAdjacentCheckGap),
            let index = updated.outages.lastIndex(where: { $0.endedAt == nil }) {
             updated.outages[index].endedAt = previous.timestamp; updated.outages[index].interrupted = true
             updated.outages[index].endNetworkContext = previous.networkContext
@@ -125,7 +129,7 @@ public final class InsightsStore {
                 event = .recovered(updated.outages[index])
             }
         } else if updated.outages.last?.endedAt != nil || updated.outages.isEmpty {
-            if let previous, sample.timestamp.timeIntervalSince(previous.timestamp) <= 150 {
+            if let previous, sample.timestamp.timeIntervalSince(previous.timestamp) <= maximumAdjacentCheckGap {
                 let outage = ConnectionOutage(id: UUID(), startedAt: previous.timestamp, endedAt: nil, interrupted: false,
                     startNetworkContext: previous.networkContext)
                 updated.outages.append(outage); event = .started(outage)
@@ -218,14 +222,14 @@ public struct DailyReport {
         bytes = measurements.reduce(0) { $0 + $1.bytesReceived } + insights.uploads.filter { $0.timestamp >= from && $0.timestamp < to && $0.timestamp <= now }.reduce(0) { $0 + $1.bytesSent }
         let changes = insights.networkChanges.filter { $0.timestamp >= from && $0.timestamp < to && $0.timestamp <= now }
         let incidentLines = incidents.map { incident in
-            "Speed incident \(ISTDate.string(incident.startedAt)): \(incident.startNetworkContext?.summary ?? "Network context not recorded")"
-                + (incident.endedAt != nil ? "\n  Recovery: \(incident.endNetworkContext?.summary ?? "Network context not recorded")" : "")
+            "Speed incident \(ISTDate.string(incident.startedAt)): \(incident.startNetworkContext?.publicSummary ?? "Network context not recorded")"
+                + (incident.endedAt != nil ? "\n  Recovery: \(incident.endNetworkContext?.publicSummary ?? "Network context not recorded")" : "")
         }
         let outageLines = outages.map { outage in
-            "Connection outage \(ISTDate.string(outage.startedAt)): \(outage.startNetworkContext?.summary ?? "Network context not recorded")"
-                + (outage.endedAt != nil ? "\n  \(outage.interrupted ? "Observation ended" : "Recovery"): \(outage.endNetworkContext?.summary ?? "Network context not recorded")" : "")
+            "Connection outage \(ISTDate.string(outage.startedAt)): \(outage.startNetworkContext?.publicSummary ?? "Network context not recorded")"
+                + (outage.endedAt != nil ? "\n  \(outage.interrupted ? "Observation ended" : "Recovery"): \(outage.endNetworkContext?.publicSummary ?? "Network context not recorded")" : "")
         }
-        let changeLines = changes.map { "\(ISTDate.string($0.timestamp)) · \($0.summary)" }
+        let changeLines = changes.map { "\(ISTDate.string($0.timestamp)) · \($0.publicSummary)" }
         networkDetails = (["Incident network context (observed):"] + (incidentLines + outageLines).suffix(100)
             + ["Network/profile timeline (IST):"] + changeLines.suffix(100)).joined(separator: "\n")
             + (incidentLines.count + outageLines.count > 100 || changes.count > 100 ? "\nShowing the most recent 100 entries in each section." : "")
