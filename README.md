@@ -32,11 +32,11 @@ The local build has an ad hoc signature for use on your own Mac. It is not the s
 
 Your existing schedule, threshold and history remain. Smart Schedule is off until you select it. See [network insights](docs/NETWORK-INSIGHTS.md) for limits, privacy and data use.
 
-## In development: live monitoring and incident context
+## New in 0.3.0: live monitoring and incident context
 
-The current source adds a live dashboard with connection, download, upload and possible-congestion cards; speed and HTTPS response-time graphs; and a configurable connection-check interval (one, two, five, ten or fifteen minutes, default five). Full downloads remain every ten minutes by default. An automatic 4 MiB generated upload follows each full download by default and can be disabled in the menu. At the ten-minute default, uploads add up to about 576 MiB/day while continuously awake. Checks run only while the app is running and awake; a live dashboard clock is not continuous network testing.
+Version 0.3.0 adds a live dashboard with connection, download, upload and possible-congestion cards; speed and HTTPS response-time graphs; and a configurable connection-check interval (one, two, five, ten or fifteen minutes, default five). Full downloads remain every ten minutes by default. An automatic 4 MiB generated upload follows each full download by default and can be disabled in the menu. At the ten-minute default, uploads add up to about 576 MiB/day while continuously awake. Checks run only while the app is running and awake; a live dashboard clock is not continuous network testing.
 
-Observed Wi-Fi names (when macOS exposes them), interface names/types, profile and threshold accompany download/connection incidents. An IST timeline shows network/profile changes beside incidents and in CSV/text exports. The dashboard shows the last **observed Wi-Fi path return**, if any; it cannot infer a router reboot from that event. Signal strength is displayed only after an in-app macOS administrator unlock, which expires after five minutes. Signal readings are excluded from new history and all CSV/text reports, including when older records contain them. The app keeps no admin password. These changes are not in the published 0.2.0 Homebrew release yet.
+Observed Wi-Fi names (when macOS exposes them), interface names/types, profile and threshold accompany download/connection incidents. An IST timeline shows network/profile changes beside incidents and in CSV/text exports. The dashboard shows the last **observed Wi-Fi path return**, if any; it cannot infer a router reboot from that event. Signal strength is displayed only after an in-app macOS administrator unlock, which expires after five minutes. Signal readings are excluded from new history and all CSV/text reports, including when older records contain them. The app keeps no admin password. These changes are included in 0.3.0.
 
 ## What it does
 
@@ -51,7 +51,7 @@ macOS must allow notifications for SpeedSentry. Focus modes and macOS notificati
 
 ## Measurement and data use
 
-**The current source can use up to 72 MiB per download plus 4 MiB per automatic upload, about 11.5 GB/day at ten-minute intervals while continuously awake.** The published 0.2.0 release does not include automatic uploads. Disable automatic upload to use the previous download-only limit of about 10.9 GB/day. Enable **Low Data Mode** to use 8 MiB per download, about 1.2 GB/day plus optional uploads, accepting that short bursts may overstate longer-term performance. Protocol overhead and manual checks add traffic.
+**Version 0.3.0 can use up to 72 MiB per download plus 4 MiB per automatic upload, about 11.5 GB/day at ten-minute intervals while continuously awake.** Disable automatic upload to use the previous download-only limit of about 10.9 GB/day. Enable **Low Data Mode** to use 8 MiB per download, about 1.2 GB/day plus optional uploads, accepting that short bursts may overstate longer-term performance. Protocol overhead and manual checks add traffic.
 
 In the default adaptive mode, a check starts with an 8 MiB HTTPS download from Cloudflare. If its validated elapsed time is under one second, the app downloads a 64 MiB confirmation using the same URLSession and reports that confirmation's throughput. Otherwise it reports the initial 8 MiB result. The initial and confirmation rates are not averaged. Low Data Mode skips the larger confirmation. The same session permits connection reuse, although the network stack controls whether a connection is reused.
 
@@ -65,11 +65,11 @@ Checks consume real bandwidth briefly and can affect other downloads. The app do
 
 ## Privacy
 
-History stays in `~/Library/Application Support/SpeedSentry/`; settings use macOS preferences for `app.speedsentry.mac`. No analytics or accounts are included. Cloudflare receives your public IP and ordinary HTTPS request metadata for speed and connection checks; Apple receives them when the connection fallback runs. Uploads contain only generated bytes. New connection/upload history uses a separate local `insights.json`; raw connection samples retain seven days. Development builds store observed Wi-Fi names and interface/profile changes locally for up to 90 days (20,000 change events maximum), but new records omit signal strength. CSV/text exports include network names, but redact signal strength even from older records; review or redact names before sharing files that reveal your networks or work schedule. Older raw local history may still contain signal values recorded by previous builds.
+History stays in `~/Library/Application Support/SpeedSentry/`; settings use macOS preferences for `app.speedsentry.mac`. No analytics or accounts are included. Cloudflare receives your public IP and ordinary HTTPS request metadata for speed and connection checks; Apple receives them when the connection fallback runs. Uploads contain only generated bytes. New connection/upload history uses a separate local `insights.json`; raw connection samples retain seven days. Version 0.3.0 stores observed Wi-Fi names and interface/profile changes locally for up to 90 days (20,000 change events maximum), but new records omit signal strength. CSV/text exports include network names, but redact signal strength even from older records; review or redact names before sharing files that reveal your networks or work schedule. Older raw local history may still contain signal values recorded by previous builds.
 
 ## Homebrew distribution
 
-The Homebrew formula builds version **0.2.0** from source on the installing Mac. Source lives in [`keshavbhardwaz/speedsentry`](https://github.com/keshavbhardwaz/speedsentry), with the formula in [`keshavbhardwaz/homebrew-tap`](https://github.com/keshavbhardwaz/homebrew-tap). Install and launch with:
+The Homebrew formula builds version **0.3.0** from source on the installing Mac. Source lives in [`keshavbhardwaz/speedsentry`](https://github.com/keshavbhardwaz/speedsentry), with the formula in [`keshavbhardwaz/homebrew-tap`](https://github.com/keshavbhardwaz/homebrew-tap). Install and launch with:
 
 ```sh
 brew install keshavbhardwaz/tap/speedsentry
