@@ -2,7 +2,7 @@
 
 The selected source repository is `keshavbhardwaz/speedsentry`, with a formula in `keshavbhardwaz/homebrew-tap`. The initial distribution builds locally using Apple's Swift compiler. A precompiled signed cask can be added when a Developer ID certificate becomes available. Signing secrets must never be committed.
 
-Release notes and installation guidance must disclose adaptive data use: default mode can download 8 + 64 MiB per check, about 10.9 GB/day at 10-minute intervals while continuously awake. Low Data Mode uses 8 MiB per check, about 1.2 GB/day, with greater sensitivity to short transfer bursts. Verify both modes before publication.
+Release notes and installation guidance must disclose adaptive data use: default mode can download 8 + 64 MiB and upload 4 MiB per check, about 11.5 GB/day at 10-minute intervals while continuously awake. Low Data Mode uses 8 MiB per download check, about 1.2 GB/day plus optional uploads, with greater sensitivity to short transfer bursts. Verify both modes before publication.
 
 ## Source release
 
@@ -11,8 +11,8 @@ Push this directory's contents as the root of the `speedsentry` repository. If i
 After the main branch passes CI, tag the exact commit to release:
 
 ```sh
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 Only the read-only CI workflow is active. Source-release and signed-release workflows are stored as **inactive templates** in `docs/workflow-templates/`; GitHub does not run them there. Source releases are published explicitly using authenticated GitHub CLI commands below. No Apple signing credentials are required for source distribution. Release tags must use `vX.Y.Z`; do not move a published tag to a different commit.
@@ -30,7 +30,7 @@ To generate the formula manually after the tag is live:
 
 ```sh
 repository=keshavbhardwaz/speedsentry
-version=0.2.0
+version=0.3.0
 mkdir -p dist
 curl --fail --location --retry 3 \
   "https://github.com/$repository/archive/refs/tags/v$version.tar.gz" \
@@ -70,7 +70,7 @@ Create an Apple **Developer ID Application** certificate with its private key, a
 | `APPLE_TEAM_ID` | Apple developer team identifier |
 | `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for notarization |
 
-The optional signed-release template is inactive at `docs/workflow-templates/release.yml`. To opt in later, review its write permissions and secret access, copy it to `.github/workflows/release.yml`, and commit that deliberate change. Then run **Signed macOS release** manually in GitHub Actions and supply an existing tag, for example `v0.2.0`. You can add required reviewers to the environment. The workflow tests, imports the identity into a temporary keychain, builds Apple silicon and Intel executables, combines them into a universal binary, signs with hardened runtime, submits using `notarytool`, staples Apple's ticket, and validates Gatekeeper assessment. It recreates the ZIP after stapling and checksums that exact ZIP. Credentials are removed in cleanup.
+The optional signed-release template is inactive at `docs/workflow-templates/release.yml`. To opt in later, review its write permissions and secret access, copy it to `.github/workflows/release.yml`, and commit that deliberate change. Then run **Signed macOS release** manually in GitHub Actions and supply an existing tag, for example `v0.3.0`. You can add required reviewers to the environment. The workflow tests, imports the identity into a temporary keychain, builds Apple silicon and Intel executables, combines them into a universal binary, signs with hardened runtime, submits using `notarytool`, staples Apple's ticket, and validates Gatekeeper assessment. It recreates the ZIP after stapling and checksums that exact ZIP. Credentials are removed in cleanup.
 
 It adds `SpeedSentry-X.Y.Z-universal.zip`, its `.sha256`, and `speedsentry-cask.rb` to the release. Assets are not silently replaced. Copy the cask into the tap as `Casks/speedsentry.rb`, removing the formula of the same name when you migrate distribution, then install with:
 
@@ -84,7 +84,7 @@ Apple documents [Developer ID distribution and notarization](https://developer.a
 For a local signed build, set `SIGNING_IDENTITY` to your certificate identity and `NOTARY_PROFILE` to an existing `notarytool` keychain credential profile, then run:
 
 ```sh
-export VERSION=0.2.0
+export VERSION=0.3.0
 bash ./scripts/build-app.sh --universal --identity "$SIGNING_IDENTITY"
 bash ./scripts/package-release.sh dist/SpeedSentry.app \
   "dist/SpeedSentry-$VERSION-universal.zip" --keychain-profile "$NOTARY_PROFILE"
