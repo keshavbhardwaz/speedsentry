@@ -104,9 +104,9 @@ public final class HistoryStore {
         self.directoryURL = directoryURL
         self.historyURL = directoryURL.appendingPathComponent("history.json")
         self.now = now
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        try PrivateFileStorage.prepareDirectory(directoryURL)
 
-        if FileManager.default.fileExists(atPath: historyURL.path) {
+        if try PrivateFileStorage.protectExistingFile(historyURL) {
             do {
                 let data = try Data(contentsOf: historyURL)
                 let decoder = JSONDecoder()
@@ -200,14 +200,14 @@ public final class HistoryStore {
              change.publicSummary, "", ""]
         }
         let csv = rows.map { $0.map(Self.csvCell).joined(separator: ",") }.joined(separator: "\r\n") + "\r\n"
-        try Data(csv.utf8).write(to: url, options: .atomic)
+        try PrivateFileStorage.write(Data(csv.utf8), to: url)
     }
 
     private func persist(_ snapshot: HistorySnapshot) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(snapshot).write(to: historyURL, options: .atomic)
+        try PrivateFileStorage.write(encoder.encode(snapshot), to: historyURL)
     }
 
     private static func retainingRecent(_ source: HistorySnapshot, relativeTo now: Date) -> HistorySnapshot {
@@ -244,7 +244,11 @@ public final class HistoryStore {
     private static func csvCell(_ value: String) -> String {
         // Spreadsheet apps interpret these prefixes as formulas, even in quoted CSV fields.
         let safe: String
-        if let first = value.first, "=+-@\t\r".contains(first) { safe = "'" + value } else { safe = value }
+        let leading = value.unicodeScalars.drop(while: {
+            CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+                || $0.properties.generalCategory == .format
+        }).first
+        if let leading, "=+-@".unicodeScalars.contains(leading) { safe = "'" + value } else { safe = value }
         return "\"" + safe.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 }

@@ -88,8 +88,8 @@ public final class InsightsStore {
     public var maximumAdjacentCheckGap: TimeInterval = 150
     public init(directoryURL: URL, now: @escaping () -> Date = Date.init) throws {
         self.now = now; url = directoryURL.appendingPathComponent("insights.json")
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        if FileManager.default.fileExists(atPath: url.path) {
+        try PrivateFileStorage.prepareDirectory(directoryURL)
+        if try PrivateFileStorage.protectExistingFile(url) {
             let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
             snapshot = try decoder.decode(InsightsSnapshot.self, from: Data(contentsOf: url))
             guard snapshot.connections.allSatisfy({ $0.timestamp.timeIntervalSince1970.isFinite && ($0.latencyMilliseconds.map { $0.isFinite && $0 >= 0 } ?? true) && ($0.networkContext?.isValid ?? true) }),
@@ -181,7 +181,7 @@ public final class InsightsStore {
         retained.uploads = Array(value.uploads.filter { $0.timestamp >= cutoff }.suffix(20_000))
         retained.networkChanges = Array(value.networkChanges.filter { $0.timestamp >= cutoff }.suffix(20_000))
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601; encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(retained).write(to: url, options: .atomic)
+        try PrivateFileStorage.write(encoder.encode(retained), to: url)
         snapshot = retained
     }
 }
