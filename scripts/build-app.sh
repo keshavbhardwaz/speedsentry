@@ -6,15 +6,15 @@ CONFIGURATION=release
 UNIVERSAL=0
 IDENTITY="-"
 OUTPUT="$ROOT/dist/SpeedSentry.app"
-VERSION="${VERSION:-0.3.0}"
-BUILD_NUMBER="${BUILD_NUMBER:-4}"
+VERSION="${VERSION:-0.3.1}"
+BUILD_NUMBER="${BUILD_NUMBER:-5}"
 
 usage() {
   cat <<'USAGE'
 Usage: bash scripts/build-app.sh [--configuration debug|release] [--universal]
                             [--identity 'Developer ID Application: …'] [--output PATH]
                             [--disable-swift-sandbox]
-Environment: VERSION (default 0.3.0), BUILD_NUMBER (default 4).
+Environment: VERSION (default 0.3.1), BUILD_NUMBER (default 5).
 The app compiles directly with Apple's Swift compiler; SwiftPM is used only for tests/IDE.
 --disable-swift-sandbox is accepted for compatibility and has no effect.
 The default ad hoc signature is for development on your own Mac.

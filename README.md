@@ -20,6 +20,10 @@ For reliable login and notification behavior, quit the development copy, copy th
 
 The local build has an ad hoc signature for use on your own Mac. It is not the signed and notarized release needed for smooth public installation through Gatekeeper. The [release guide](docs/RELEASING.md) explains the public distribution pipeline.
 
+## Security update in 0.3.1
+
+Local history, incident context, and exports now use private file permissions. Existing history is protected when the app starts. Network names are kept on one line in reports, and CSV export guards against formula injection after leading whitespace or format characters. See the [security review](docs/SECURITY-REVIEW.md).
+
 ## New in 0.2.0
 
 - One-minute lightweight HTTPS connection checks with outage and recovery alerts.
@@ -69,7 +73,7 @@ History stays in `~/Library/Application Support/SpeedSentry/`; settings use macO
 
 ## Homebrew distribution
 
-The Homebrew formula builds version **0.3.0** from source on the installing Mac. Source lives in [`keshavbhardwaz/speedsentry`](https://github.com/keshavbhardwaz/speedsentry), with the formula in [`keshavbhardwaz/homebrew-tap`](https://github.com/keshavbhardwaz/homebrew-tap). Install and launch with:
+The Homebrew formula builds version **0.3.1** from source on the installing Mac. Source lives in [`keshavbhardwaz/speedsentry`](https://github.com/keshavbhardwaz/speedsentry), with the formula in [`keshavbhardwaz/homebrew-tap`](https://github.com/keshavbhardwaz/homebrew-tap). Install and launch with:
 
 ```sh
 brew install keshavbhardwaz/tap/speedsentry
@@ -93,6 +97,7 @@ bash scripts/validate-wifi-signal.sh    # Offline signal/alert lifecycle checks
 bash scripts/validate-network-context.sh # Incident context, migration and exports
 bash scripts/validate-live-monitoring.sh # Congestion, five-minute outages and report privacy
 bash scripts/validate-probe-accuracy.sh # Controlled loopback accuracy tests
+bash scripts/validate-security.sh       # Private local storage and safe export regressions
 ```
 
 The app build script uses `xcrun swiftc` directly and does not evaluate a SwiftPM manifest. `Package.swift` remains available for tests and IDE integration. `SpeedSentryCore` contains the measurement, incident, and persistence logic; the executable owns the menu bar, notifications, scheduling, and login integration. Tests use synthetic samples and local data, not live speed tests. See [manual verification](docs/TESTING.md) before a public release.

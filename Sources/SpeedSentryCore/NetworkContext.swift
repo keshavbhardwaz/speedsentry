@@ -33,16 +33,28 @@ public struct NetworkContext: Codable, Equatable, Sendable {
     public var summary: String {
         let transport: String
         switch kind {
-        case .wifi: transport = "Wi-Fi · SSID: \(ssid ?? "unavailable")"
+        case .wifi: transport = "Wi-Fi · SSID: \(Self.safeText(ssid))"
         case .ethernet: transport = "Ethernet"
         case .cellular: transport = "Cellular"
         case .other: transport = "Other network"
         }
-        return "\(transport) · Interface: \(interfaceName ?? "unavailable")"
-            + " · Profile: \(profileName) · Below \(thresholdMbps) Mbps"
+        return "\(transport) · Interface: \(Self.safeText(interfaceName))"
+            + " · Profile: \(Self.safeText(profileName)) · Below \(thresholdMbps) Mbps"
             + (pathAvailable ? "" : " · Path unavailable") + (metered ? " · Metered" : "")
     }
     public var publicSummary: String { summary }
+
+    private static func safeText(_ value: String?) -> String {
+        guard let value, !value.isEmpty else { return "unavailable" }
+        return value.unicodeScalars.map { scalar in
+            let category = scalar.properties.generalCategory
+            if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar)
+                || category == .format || category == .lineSeparator || category == .paragraphSeparator {
+                return " "
+            }
+            return String(scalar)
+        }.joined()
+    }
 
     public var isValid: Bool {
         thresholdMbps.isFinite && thresholdMbps > 0

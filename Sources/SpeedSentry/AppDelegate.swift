@@ -782,7 +782,7 @@ extension AppDelegate {
         let panel = NSSavePanel(); panel.allowedContentTypes = [.plainText]
         panel.nameFieldStringValue = "SpeedSentry-\(String(ISTDate.string(report.start).prefix(10)))-IST.txt"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try report.text.write(to: url, atomically: true, encoding: .utf8) }
+        do { try PrivateFileStorage.write(Data(report.text.utf8), to: url) }
         catch { showError("Report export failed", error.localizedDescription) }
     }
     @objc private func toggleSmartSchedule() {
